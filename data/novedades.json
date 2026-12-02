@@ -3,12 +3,47 @@
   "scriptMinimo": 1,
   "novedades": [
     {
+      "id": "2026-12-02",
+      "items": [
+        {
+          "titulo": "La semana de cada uno",
+          "texto": "Cada persona puede anotar uno o más trabajos, lo que estudia y las horas que le ocupa cada cosa.",
+          "ir": "#economia"
+        },
+        {
+          "titulo": "Mes a mes",
+          "texto": "Lo que de verdad entró y se gastó cada mes, con bonos incluidos. El plan usa el promedio, o el mes más difícil si se prefiere.",
+          "ir": "#economia"
+        },
+        {
+          "titulo": "Repartir para ahorrar parejo",
+          "texto": "Una forma nueva de dividir la casa para que cada uno guarde el mismo porcentaje de lo que gana.",
+          "ir": "#economia"
+        }
+      ]
+    },
+    {
       "id": "2026-11-23",
       "items": [
-        { "titulo": "¿Se puede ir?", "texto": "Los requisitos de la visa, para revisarlos uno por uno antes de empezar.", "ir": "#puedes" },
-        { "titulo": "La plata, en una sola historia", "texto": "Inicio explica cuánto se necesita, qué se paga antes y qué se congela, y dice qué toca ahora.", "ir": "#inicio" },
-        { "titulo": "Dudas nuevas", "texto": "La maleta, el chip, emergencias, el registro de domicilio y qué pasa en Chile mientras tanto.", "ir": "#dudas" },
-        { "titulo": "Palabras en alemán", "texto": "Las que aparecen subrayadas con puntos se explican al tocarlas, sin salir de donde se está leyendo." }
+        {
+          "titulo": "¿Se puede ir?",
+          "texto": "Los requisitos de la visa, para revisarlos uno por uno antes de empezar.",
+          "ir": "#puedes"
+        },
+        {
+          "titulo": "La plata, en una sola historia",
+          "texto": "Inicio explica cuánto se necesita, qué se paga antes y qué se congela, y dice qué toca ahora.",
+          "ir": "#inicio"
+        },
+        {
+          "titulo": "Dudas nuevas",
+          "texto": "La maleta, el chip, emergencias, el registro de domicilio y qué pasa en Chile mientras tanto.",
+          "ir": "#dudas"
+        },
+        {
+          "titulo": "Palabras en alemán",
+          "texto": "Las que aparecen subrayadas con puntos se explican al tocarlas, sin salir de donde se está leyendo."
+        }
       ]
     }
   ]
