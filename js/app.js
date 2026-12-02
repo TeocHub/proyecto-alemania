@@ -189,6 +189,7 @@
     if (!Array.isArray(estado.ahorro) || estado.ahorro.length !== 2) estado.ahorro = [0, 0];
     estado.ahorro = estado.ahorro.map((x) => Number(x) || 0);
     for (const k of ["economia", "respuestas", "marcas", "movs"]) if (!estado[k] || typeof estado[k] !== "object") estado[k] = {};
+    normalizarEconomia();
     if (!estado.contacto || typeof estado.contacto !== "object") estado.contacto = { 0: [], 1: [] };
     estado.colchonSueldos = Object.assign({}, colchonData.sueldos, estado.colchonSueldos || {});
     // Los montos viejos (sueldo mínimo de enero, sin gratificación) pasan a los nuevos
@@ -219,22 +220,109 @@
 
   const fechaViaje = () => new Date(estado.viaje.y, estado.viaje.m, 1);
 
-  /* ---------- Economía de hoy ---------- */
+  /* ---------- Economía de hoy ----------
+     Cada persona anota lo que hace en la semana (uno o más trabajos, estudios, otras cosas) y
+     lo que gana en cada trabajo. La casa tiene sus gastos, uno por uno. Como el sueldo y los
+     gastos cambian de un mes a otro (bonos, el invierno en la cuenta de gas), se puede anotar
+     lo que de verdad pasó cada mes: con eso se usa el promedio, o el mes más difícil. */
+  const GASTOS_BASE = [
+    ["arriendo", "arriendo", "Arriendo y gasto común"],
+    ["luz", "servicio", "Luz"], ["agua", "servicio", "Agua"], ["gas", "servicio", "Gas"], ["internet", "servicio", "Internet y celular"],
+    ["comida", "otro", "Supermercado y comida"], ["transporte", "otro", "Transporte"],
+    ["deudas", "otro", "Deudas o créditos"], ["otrosCasa", "otro", "Otros de la casa"]
+  ];
+  const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const esObjeto = (v) => v && typeof v === "object" && !Array.isArray(v);
+
+  function normalizarEconomia() {
+    const e = estado.economia;
+    // De antes: un sueldo por persona y gastos de la casa en campos fijos.
+    if (!esObjeto(estado.actividades)) {
+      estado.actividades = {};
+      [0, 1].forEach((i) => {
+        const sueldo = Number(e["sueldo" + i]) || 0;
+        if (sueldo) estado.actividades["antes" + i] = { p: i, tipo: "trabajo", nombre: "Trabajo", horas: 0, monto: sueldo, orden: i };
+      });
+    }
+    if (!esObjeto(estado.gastosCasa)) {
+      estado.gastosCasa = {};
+      const cuentasAntes = Number(e.cuentas) || 0;
+      GASTOS_BASE.forEach(([id, tipo, nombre], orden) => {
+        if (cuentasAntes && ["luz", "agua", "gas", "internet"].includes(id)) return;
+        estado.gastosCasa[id] = { tipo, nombre, monto: Number(e[id]) || 0, orden };
+      });
+      if (cuentasAntes) estado.gastosCasa.cuentas = { tipo: "servicio", nombre: "Luz, agua, gas e internet", monto: cuentasAntes, orden: 1 };
+    }
+    if (!esObjeto(estado.mesesEco)) estado.mesesEco = {};
+    // Lo borrado en otro dispositivo llega como null
+    for (const k of ["actividades", "gastosCasa", "mesesEco"]) {
+      for (const [id, v] of Object.entries(estado[k])) if (!esObjeto(v)) delete estado[k][id];
+    }
+    if (!["mitad", "proporcional", "ahorro"].includes(estado.reparto)) estado.reparto = "mitad";
+  }
+
+  const listaActividades = (i) => Object.entries(estado.actividades || {})
+    .filter(([, a]) => a.p === i).map(([id, a]) => Object.assign({ id }, a))
+    .sort((x, y) => (x.orden || 0) - (y.orden || 0));
+  const listaGastos = () => Object.entries(estado.gastosCasa || {})
+    .map(([id, g]) => Object.assign({ id }, g)).sort((x, y) => (x.orden || 0) - (y.orden || 0));
+  const claveMes = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const nombreClaveMes = (k, corto) => { const [y, m] = k.split("-").map(Number); return corto ? MESES[m - 1].slice(0, 3) : `${MESES[m - 1]} ${y}`; };
+  const promedio = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const anotado = (v) => v !== undefined && v !== null && v !== "";
+  // Los últimos seis meses que tienen algo anotado
+  const mesesAnotados = () => Object.entries(estado.mesesEco || {})
+    .filter(([, m]) => Object.values(m.ing || {}).some(anotado) || Object.values(m.gas || {}).some(anotado))
+    .sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 6);
+
   function economia() {
     const e = estado.economia || {};
-    const n = (k) => Number(e[k]) || 0;
-    const sueldo = [n("sueldo0"), n("sueldo1")];
-    const casa = n("arriendo") + n("cuentas") + n("comida") + n("transporte") + n("deudas") + n("otrosCasa");
-    const personal = [n("personal0"), n("personal1")];
-    if (!activa(1)) { sueldo[1] = 0; personal[1] = 0; }
+    const n = (v) => Number(v) || 0;
+    const per = [0, 1];
+    const acts = per.map((i) => (activa(i) ? listaActividades(i) : []));
+    const base = acts.map((l) => l.filter((a) => a.tipo === "trabajo").reduce((t, a) => t + n(a.monto), 0));
+    const estudio = acts.map((l) => l.filter((a) => a.tipo === "estudio").reduce((t, a) => t + n(a.monto), 0));
+    const horas = acts.map((l) => l.reduce((t, a) => t + n(a.horas), 0));
+    const trabajos = acts.map((l) => l.filter((a) => a.tipo === "trabajo").length);
+    const meses = mesesAnotados();
+    const dificil = e.base === "dificil" && meses.length > 0;
+    const registros = per.map((i) => meses.map(([, m]) => (m.ing || {})[i]).filter(anotado).map(Number));
+    const sueldo = per.map((i) => (!activa(i) ? 0 : registros[i].length ? (dificil ? Math.min(...registros[i]) : promedio(registros[i])) : base[i]));
+    const gastos = listaGastos().map((g) => {
+      const r = meses.map(([, m]) => (m.gas || {})[g.id]).filter(anotado).map(Number);
+      return Object.assign(g, { anotados: r, valor: r.length ? (dificil ? Math.max(...r) : promedio(r)) : n(g.monto) });
+    });
+    const casa = gastos.reduce((t, g) => t + g.valor, 0);
+    const porTipo = (t) => gastos.filter((g) => g.tipo === t).reduce((x, g) => x + g.valor, 0);
+    // Lo que cuesta estudiar es un gasto personal de quien estudia
+    const personal = per.map((i) => (activa(i) ? n(e["personal" + i]) + estudio[i] : 0));
     const ingreso = sueldo[0] + sueldo[1];
-    const parte = N() === 1 ? [casa, 0]
-      : estado.reparto === "proporcional" && ingreso > 0
-        ? sueldo.map((x) => casa * (x / ingreso))
-        : [casa / 2, casa / 2];
+    const parte = repartir(estado.reparto, sueldo, personal, casa);
     const queda = sueldo.map((x, i) => x - parte[i] - personal[i]);
-    return { sueldo, casa, personal, ingreso, parte, queda, hayDatos: ingreso > 0, arriendo: n("arriendo"), cuentas: n("cuentas") };
+    return {
+      sueldo, casa, personal, ingreso, parte, queda, hayDatos: ingreso > 0,
+      arriendo: porTipo("arriendo"), cuentas: porTipo("servicio"),
+      base, estudio, horas, trabajos, gastos, meses, registros, dificil
+    };
   }
+
+  // Cómo se reparte la casa. «ahorro»: cada uno pone lo necesario para que los dos guarden
+  // el mismo porcentaje de lo que ganan.
+  function repartir(modo, sueldo, personal, casa) {
+    if (N() === 1) return [casa, 0];
+    const ingreso = sueldo[0] + sueldo[1];
+    if (ingreso <= 0) return [casa / 2, casa / 2];
+    if (modo === "proporcional") return sueldo.map((x) => casa * (x / ingreso));
+    if (modo === "ahorro") {
+      const tasa = (ingreso - casa - personal[0] - personal[1]) / ingreso;
+      const p = sueldo.map((x, i) => x * (1 - tasa) - personal[i]);
+      if (p[0] < 0) return [0, casa];
+      if (p[1] < 0) return [casa, 0];
+      return p;
+    }
+    return [casa / 2, casa / 2];
+  }
+  const tasaAhorro = (sueldo, parte, personal) => sueldo.map((x, i) => (x > 0 ? (x - parte[i] - personal[i]) / x : null));
 
   /* ---------- El colchón ---------- */
   const ETAPAS = ["deficit", "emergencia", "colchon", "alemania"];
@@ -1521,11 +1609,283 @@
     botones.forEach((b) => b.addEventListener("click", () => { estado.reparto = b.dataset.reparto; guardar(); marcar(); todo(); }));
     marcar();
     sincronizadores.push(marcar);
+    pintarSemana(); pintarGastosCasa(); pintarMesesEco();
+    sincronizadores.push(pintarSemana, pintarGastosCasa, pintarMesesEco);
+  }
+
+  /* Un campo de pesos que se formatea al salir y no se repinta mientras se escribe. */
+  function campoPesos({ valor, alCambiar, etiqueta, placeholder = "", cero = false }) {
+    const lab = document.createElement("label");
+    lab.innerHTML = `<span>${etiqueta}</span><span class="campo-pesos"><input type="text" inputmode="numeric" autocomplete="off" placeholder="${attr(placeholder)}"></span>`;
+    const inp = lab.querySelector("input");
+    // En un mes anotado, un 0 escrito a propósito se muestra; en los montos de siempre, 0 es «vacío».
+    const mostrar = (v) => { inp.value = anotado(v) && Number(v) ? Number(v).toLocaleString("es-CL") : (cero && anotado(v) ? "0" : ""); };
+    mostrar(valor);
+    inp.addEventListener("input", () => alCambiar(inp.value.trim() === "" ? "" : soloDigitos(inp.value)));
+    inp.addEventListener("blur", () => mostrar(inp.value.trim() === "" ? "" : soloDigitos(inp.value)));
+    return lab;
+  }
+  const cambioEco = () => { guardar(); todo(); };
+
+  /* ----- La semana de cada uno ----- */
+  const TIPOS_ACT = {
+    trabajo: { nombre: "Trabajo", monto: "Sueldo líquido al mes", nuevo: "Trabajo" },
+    estudio: { nombre: "Estudio", monto: "Lo que cuesta al mes (si cuesta)", nuevo: "Estudio" },
+    otro: { nombre: "Otra cosa", monto: null, nuevo: "Otra cosa" }
+  };
+  const HORAS_SEMANA = 168, SUENO = 56;
+  let ecoEditando = null; // id de la actividad abierta, solo en esta pantalla
+
+  function pintarSemana() {
+    const caja = $("#eco-semana");
+    if (!caja) return;
+    caja.innerHTML = "";
+    [0, 1].filter(activa).forEach((i) => {
+      const bloque = document.createElement("div");
+      bloque.className = "sem-persona";
+      bloque.dataset.p = i;
+      bloque.innerHTML = `
+        ${N() > 1 ? `<h4 class="sem-nombre">${escapar(plan.personas[i])}</h4>` : ""}
+        <div class="sem-vivo"></div>
+        <div class="sem-editor"></div>
+        <div class="sem-agregar">${Object.entries(TIPOS_ACT).map(([t, x]) => `<button type="button" data-agregar="${t}">+ ${x.nuevo}</button>`).join("")}</div>`;
+      caja.appendChild(bloque);
+      bloque.querySelectorAll("[data-agregar]").forEach((btn) => btn.addEventListener("click", () => {
+        const tipo = btn.dataset.agregar;
+        const id = nuevoId();
+        const orden = listaActividades(i).length;
+        estado.actividades[id] = { p: i, tipo, nombre: "", horas: tipo === "trabajo" ? 45 : tipo === "estudio" ? 20 : 5, monto: 0, orden };
+        ecoEditando = id;
+        cambioEco();
+        pintarSemana();
+        const n = caja.querySelector(`.sem-editor input[data-campo="nombre"]`);
+        if (n) n.focus();
+      }));
+      pintarSemanaVivo(i);
+      pintarEditor(i);
+    });
+  }
+
+  function pintarSemanaVivo(i) {
+    const bloque = document.querySelector(`#eco-semana .sem-persona[data-p="${i}"]`);
+    if (!bloque) return;
+    const acts = listaActividades(i);
+    const usadas = acts.reduce((t, a) => t + (Number(a.horas) || 0), 0);
+    const libres = HORAS_SEMANA - SUENO - usadas;
+    const ancho = (h) => `${(Math.max(0, h) / HORAS_SEMANA) * 100}%`;
+    const eco = economia();
+    const trabajos = acts.filter((a) => a.tipo === "trabajo");
+    const sueldo = trabajos.reduce((t, a) => t + (Number(a.monto) || 0), 0);
+    const resumen = !acts.length
+      ? ld("Todavía nada anotado.", "Todavía nada anotado.")
+      : `${trabajos.length ? `${pesos(sueldo)} al mes${trabajos.length > 1 ? ` en ${trabajos.length} trabajos` : ""}` : "Sin trabajo anotado"}${eco.registros[i] && eco.registros[i].length ? ` · promedio real ${pesos(eco.sueldo[i])}` : ""}. ${libres >= 0 ? `Quedan ${Math.round(libres)} h libres a la semana.` : `Se pasa por ${Math.round(-libres)} h de las que hay en una semana.`}`;
+    bloque.querySelector(".sem-vivo").innerHTML = `
+      <div class="sem-barra${libres < 0 ? " pasada" : ""}" role="img" aria-label="Semana: ${Math.round(usadas)} horas ocupadas, ${Math.max(0, Math.round(libres))} libres, ${SUENO} para dormir">
+        <span class="sem-sueno" style="width:${ancho(SUENO)}" title="Dormir, 8 h al día"></span>
+        ${acts.map((a) => `<span class="sem-${a.tipo}" style="width:${ancho(Number(a.horas) || 0)}" title="${attr(a.nombre || TIPOS_ACT[a.tipo].nombre)}: ${Number(a.horas) || 0} h"></span>`).join("")}
+      </div>
+      <p class="sem-resumen">${resumen}</p>
+      ${acts.length ? `<div class="sem-chips">${acts.map((a) => `
+        <button type="button" class="sem-chip sem-chip-${a.tipo}" data-act="${a.id}" aria-expanded="${ecoEditando === a.id}">
+          <b>${escapar(a.nombre || TIPOS_ACT[a.tipo].nombre)}</b>
+          <span>${Number(a.horas) || 0} h${a.tipo !== "otro" && Number(a.monto) ? ` · ${pesos(Number(a.monto))}` : ""}</span>
+        </button>`).join("")}</div>` : ""}`;
+    bloque.querySelectorAll("[data-act]").forEach((btn) => btn.addEventListener("click", () => {
+      ecoEditando = ecoEditando === btn.dataset.act ? null : btn.dataset.act;
+      pintarSemanaVivo(i); pintarEditor(i);
+    }));
+  }
+
+  function pintarEditor(i) {
+    const bloque = document.querySelector(`#eco-semana .sem-persona[data-p="${i}"]`);
+    if (!bloque) return;
+    const caja = bloque.querySelector(".sem-editor");
+    caja.innerHTML = "";
+    const a = ecoEditando && estado.actividades[ecoEditando];
+    if (!a || a.p !== i) return;
+    const id = ecoEditando;
+    const tipo = TIPOS_ACT[a.tipo];
+    const f = document.createElement("div");
+    f.className = "sem-ficha";
+    f.innerHTML = `
+      <label><span>${a.tipo === "trabajo" ? "Dónde o qué" : a.tipo === "estudio" ? "Qué estudia" : "Qué es"}</span><input type="text" data-campo="nombre" maxlength="40" value="${attr(a.nombre || "")}" placeholder="${a.tipo === "trabajo" ? "Ej.: cafetería" : a.tipo === "estudio" ? "Ej.: alemán, carrera" : "Ej.: cuidar a alguien"}"></label>
+      <label><span>Horas a la semana</span><input type="number" inputmode="numeric" min="0" max="112" data-campo="horas" value="${Number(a.horas) || 0}"></label>`;
+    if (tipo.monto) f.appendChild(campoPesos({ valor: a.monto, etiqueta: tipo.monto, alCambiar: (v) => { a.monto = Number(v) || 0; cambioEco(); pintarSemanaVivo(i); } }));
+    f.insertAdjacentHTML("beforeend", `<div class="sem-ficha-pie"><button type="button" class="enlace-boton" data-quitar>Quitar</button><button type="button" class="boton boton-claro" data-listo>Listo</button></div>`);
+    caja.appendChild(f);
+    f.querySelector('[data-campo="nombre"]').addEventListener("input", (e) => { a.nombre = e.target.value; guardar(); pintarSemanaVivo(i); });
+    f.querySelector('[data-campo="horas"]').addEventListener("input", (e) => { a.horas = Math.max(0, Math.min(112, Number(e.target.value) || 0)); cambioEco(); pintarSemanaVivo(i); });
+    f.querySelector("[data-quitar]").addEventListener("click", () => { delete estado.actividades[id]; ecoEditando = null; cambioEco(); pintarSemana(); });
+    f.querySelector("[data-listo]").addEventListener("click", () => { ecoEditando = null; pintarSemanaVivo(i); pintarEditor(i); });
+  }
+
+  /* ----- Gastos de la casa ----- */
+  function pintarGastosCasa() {
+    const caja = $("#eco-gastos");
+    if (!caja) return;
+    caja.innerHTML = "";
+    const eco = economia();
+    eco.gastos.forEach((g) => {
+      const nombre = g.id === "arriendo" && enFamilia() ? "Aporte a la casa familiar" : g.nombre;
+      const lab = campoPesos({ valor: g.monto, etiqueta: escapar(nombre), alCambiar: (v) => { estado.gastosCasa[g.id].monto = Number(v) || 0; cambioEco(); pintarGastosPromedio(); } });
+      lab.classList.add("gasto-casa");
+      lab.dataset.gasto = g.id;
+      lab.insertAdjacentHTML("beforeend", `<small class="gasto-prom"></small>`);
+      if (g.propio) {
+        const x = document.createElement("button");
+        x.type = "button"; x.className = "gasto-quitar"; x.setAttribute("aria-label", `Quitar ${g.nombre}`); x.textContent = "×";
+        x.addEventListener("click", (e) => { e.preventDefault(); delete estado.gastosCasa[g.id]; cambioEco(); pintarGastosCasa(); pintarMesesEco(); });
+        lab.querySelector("span").appendChild(x);
+      }
+      caja.appendChild(lab);
+    });
+    const nuevo = document.createElement("div");
+    nuevo.className = "gasto-nuevo";
+    nuevo.innerHTML = `<input type="text" maxlength="30" placeholder="Otro gasto (ej.: mascota, jardín infantil)" aria-label="Nombre del gasto nuevo"><button type="button" class="boton boton-claro">Agregar</button>`;
+    const agregar = () => {
+      const t = nuevo.querySelector("input").value.trim();
+      if (!t) { nuevo.querySelector("input").focus(); return; }
+      const id = "g" + nuevoId();
+      estado.gastosCasa[id] = { tipo: "otro", nombre: t, monto: 0, orden: listaGastos().length + 1, propio: true };
+      cambioEco(); pintarGastosCasa(); pintarMesesEco();
+      const inp = caja.querySelector(`[data-gasto="${id}"] input`); if (inp) inp.focus();
+    };
+    nuevo.querySelector("button").addEventListener("click", agregar);
+    nuevo.querySelector("input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); agregar(); } });
+    caja.appendChild(nuevo);
+    pintarGastosPromedio();
+  }
+  function pintarGastosPromedio() {
+    const eco = economia();
+    eco.gastos.forEach((g) => {
+      const s = document.querySelector(`#eco-gastos [data-gasto="${g.id}"] .gasto-prom`);
+      if (s) s.textContent = g.anotados.length ? `${eco.dificil ? "Mes más caro" : "Promedio real"}: ${pesos(g.valor)}` : "";
+    });
+    const total = document.querySelector("#eco-gastos-total");
+    if (total) total.textContent = pesos(eco.casa);
+  }
+
+  /* ----- Mes a mes ----- */
+  let ecoMes = null; // mes abierto, solo en esta pantalla
+  function ultimosMeses() {
+    const out = [];
+    for (let k = 0; k < 6; k++) out.push(claveMes(new Date(hoy.getFullYear(), hoy.getMonth() - k, 1)));
+    return out;
+  }
+  function pintarMesesEco() {
+    const caja = $("#eco-meses");
+    if (!caja) return;
+    const meses = ultimosMeses();
+    if (!ecoMes || !meses.includes(ecoMes)) ecoMes = null;
+    caja.innerHTML = `
+      <div class="mes-grafico" id="mes-grafico"></div>
+      <div class="mes-tira" role="group" aria-label="Elegir un mes para anotar">
+        ${meses.slice().reverse().map((k) => `<button type="button" data-mes="${k}" aria-pressed="${ecoMes === k}">${nombreClaveMes(k, true)}</button>`).join("")}
+      </div>
+      <div class="mes-ficha" id="mes-ficha"></div>
+      <div class="mes-base" id="mes-base"></div>`;
+    caja.querySelectorAll("[data-mes]").forEach((b) => b.addEventListener("click", () => {
+      ecoMes = ecoMes === b.dataset.mes ? null : b.dataset.mes;
+      caja.querySelectorAll("[data-mes]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.mes === ecoMes)));
+      pintarFichaMes();
+    }));
+    pintarFichaMes();
+    pintarMesesVivo();
+  }
+
+  function pintarFichaMes() {
+    const caja = $("#mes-ficha");
+    if (!caja) return;
+    caja.innerHTML = "";
+    if (!ecoMes) return;
+    const k = ecoMes;
+    const reg = () => (estado.mesesEco[k] = estado.mesesEco[k] || { ing: {}, gas: {} });
+    const actual = estado.mesesEco[k] || { ing: {}, gas: {} };
+    const eco = economia();
+    caja.insertAdjacentHTML("beforeend", `<p class="mes-titulo">${nombreClaveMes(k).replace(/^./, (c) => c.toUpperCase())}: lo que de verdad pasó. Lo que quede en blanco no cuenta.</p>`);
+    const ing = document.createElement("div");
+    ing.className = "mes-grupo";
+    ing.innerHTML = `<p class="mes-sub">${ld("Lo que recibió cada uno, con bonos y extras", "Lo que recibiste, con bonos y extras")}</p>`;
+    [0, 1].filter(activa).forEach((i) => {
+      ing.appendChild(campoPesos({
+        valor: (actual.ing || {})[i], cero: true, etiqueta: N() > 1 ? escapar(plan.personas[i]) : "Total del mes",
+        placeholder: eco.base[i] ? Number(eco.base[i]).toLocaleString("es-CL") : "",
+        alCambiar: (v) => { const r = reg(); r.ing = r.ing || {}; if (v === "") delete r.ing[i]; else r.ing[i] = v; cambioEco(); pintarMesesVivo(); pintarSemanaVivo(i); }
+      }));
+    });
+    caja.appendChild(ing);
+    const gas = document.createElement("div");
+    gas.className = "mes-grupo";
+    gas.innerHTML = `<p class="mes-sub">Lo que se gastó en la casa</p>`;
+    eco.gastos.forEach((g) => {
+      gas.appendChild(campoPesos({
+        valor: (actual.gas || {})[g.id], cero: true, etiqueta: escapar(g.id === "arriendo" && enFamilia() ? "Aporte a la casa familiar" : g.nombre),
+        placeholder: Number(g.monto) ? Number(g.monto).toLocaleString("es-CL") : "",
+        alCambiar: (v) => { const r = reg(); r.gas = r.gas || {}; if (v === "") delete r.gas[g.id]; else r.gas[g.id] = v; cambioEco(); pintarMesesVivo(); pintarGastosPromedio(); }
+      }));
+    });
+    caja.appendChild(gas);
+    const pie = document.createElement("div");
+    pie.className = "sem-ficha-pie";
+    pie.innerHTML = `<button type="button" class="enlace-boton" data-borrar>Borrar lo anotado en este mes</button><button type="button" class="boton boton-claro" data-listo>Listo</button>`;
+    pie.querySelector("[data-borrar]").addEventListener("click", () => { delete estado.mesesEco[k]; cambioEco(); pintarFichaMes(); pintarMesesVivo(); pintarGastosPromedio(); pintarSemana(); });
+    pie.querySelector("[data-listo]").addEventListener("click", () => { ecoMes = null; pintarMesesEco(); });
+    caja.appendChild(pie);
+  }
+
+  function pintarMesesVivo() {
+    const eco = economia();
+    const graf = $("#mes-grafico"), base = $("#mes-base");
+    if (!graf) return;
+    // Cada mes: lo que entró (todos) contra lo que salió en la casa y en lo personal.
+    const filas = ultimosMeses().slice().reverse().map((k) => {
+      const m = estado.mesesEco[k];
+      const ent = m ? [0, 1].filter(activa).reduce((t, i) => t + (anotado((m.ing || {})[i]) ? Number(m.ing[i]) : eco.base[i]), 0) : null;
+      const sal = m ? eco.gastos.reduce((t, g) => t + (anotado((m.gas || {})[g.id]) ? Number(m.gas[g.id]) : Number(g.monto) || 0), 0) + eco.personal[0] + eco.personal[1] : null;
+      return { k, ent, sal, anot: Boolean(m && (Object.values(m.ing || {}).some(anotado) || Object.values(m.gas || {}).some(anotado))) };
+    });
+    const tope = Math.max(1, ...filas.flatMap((f) => [f.ent || 0, f.sal || 0]), eco.ingreso, eco.casa);
+    const h = (v) => `${Math.max(0, (v / tope) * 100)}%`;
+    const nAnot = eco.meses.length;
+    graf.innerHTML = nAnot ? `
+      <div class="mes-barras" role="img" aria-label="Lo que entró y salió en los meses anotados">
+        ${filas.map((f) => `<div class="mes-col${f.anot ? "" : " vacia"}${f.k === ecoMes ? " elegida" : ""}">
+          <div class="mes-par">${f.anot ? `<i class="m-ent" style="height:${h(f.ent)}"></i><i class="m-sal" style="height:${h(f.sal)}"></i>` : ""}</div>
+          <span>${nombreClaveMes(f.k, true)}</span></div>`).join("")}
+        <div class="mes-linea" style="bottom:calc(1.4rem + (100% - 1.4rem) * ${Math.min(1, eco.ingreso / tope)})" title="Lo que usa el plan"></div>
+      </div>
+      <p class="mes-leyenda"><i class="m-ent"></i>Entró <i class="m-sal"></i>Salió <i class="m-lin"></i>Lo que usa el plan</p>` : "";
+    if (!base) return;
+    if (!nAnot) { base.innerHTML = `<p class="eco-ayuda">Toca un mes para anotarlo. Mientras no haya meses anotados, el plan usa los sueldos y gastos de arriba.</p>`; return; }
+    const rango = [0, 1].filter(activa).map((i) => eco.registros[i]).flat();
+    const entra = filas.filter((f) => f.anot).map((f) => f.ent);
+    base.innerHTML = `
+      <p class="eco-ayuda">Con ${nAnot} ${nAnot === 1 ? "mes anotado" : "meses anotados"}: en promedio ${ld("entran", "entran")} ${pesos(promedio(entra))} al mes${entra.length > 1 ? `, entre ${pesos(Math.min(...entra))} y ${pesos(Math.max(...entra))}` : ""}.${rango.length ? "" : " Falta anotar lo que entró."}</p>
+      <div class="segmentos-claros" role="group" aria-label="Con qué mes planear">
+        <button type="button" data-base="promedio" aria-pressed="${!eco.dificil}">Planear con un mes promedio</button>
+        <button type="button" data-base="dificil" aria-pressed="${eco.dificil}">Con el mes más difícil</button>
+      </div>`;
+    base.querySelectorAll("[data-base]").forEach((b) => b.addEventListener("click", () => {
+      estado.economia.base = b.dataset.base; cambioEco(); pintarMesesVivo(); pintarGastosPromedio(); [0, 1].forEach(pintarSemanaVivo);
+    }));
+  }
+
+  function pintarReparto(eco) {
+    document.querySelectorAll("#reparto [data-reparto]").forEach((btn) => {
+      const span = btn.querySelector("span");
+      if (!span) return;
+      if (!eco.hayDatos || N() === 1) { span.textContent = ""; return; }
+      const parte = repartir(btn.dataset.reparto, eco.sueldo, eco.personal, eco.casa);
+      const t = tasaAhorro(eco.sueldo, parte, eco.personal);
+      span.textContent = plan.personas.map((nom, i) => `${nom} ${pesos(parte[i])} · guarda ${t[i] == null ? "—" : Math.round(t[i] * 100) + "%"}`).join("\n");
+    });
   }
 
   function pintarEconomia(r) {
     const caja = $("#economia-resultado");
     const eco = economia();
+    pintarReparto(eco);
+    [0, 1].forEach(pintarSemanaVivo);
     const p = plan.personas;
     if (!eco.hayDatos) {
       caja.innerHTML = `<p class="eco-vacio">${ld("Anoten al menos lo que gana cada uno", "Anota al menos lo que ganas")} para ver el desglose.</p>`;

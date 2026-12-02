@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css?v=11">
+  <link rel="stylesheet" href="css/styles.css?v=14">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='%23fff' stroke='%23182638' stroke-width='5'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -194,35 +194,33 @@
                 <div class="economia-grid">
                   <form class="economia-datos" onsubmit="return false">
                     <fieldset class="eco-bloque">
-                      <legend data-uno="Lo que ganas (líquido, al mes)">Lo que gana cada uno (líquido, al mes)</legend>
-                      <div class="control dos">
-                        <label><span data-persona="0"></span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="sueldo0" autocomplete="off"></span></label>
-                        <label><span data-persona="1"></span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="sueldo1" autocomplete="off"></span></label>
-                      </div>
+                      <legend data-uno="Tu semana y lo que ganas">La semana de cada uno y lo que gana</legend>
+                      <p class="eco-ayuda" data-uno="Anota cada trabajo, lo que estudias y lo que te ocupa tiempo. El sueldo es líquido, al mes.">Anoten cada trabajo, lo que estudian y lo que les ocupa tiempo. El sueldo es líquido, al mes.</p>
+                      <div id="eco-semana"></div>
                     </fieldset>
                     <fieldset class="eco-bloque">
                       <legend data-uno="Gastos de la casa (al mes)" data-familia="Lo que ponen en la casa y el día a día (de los dos, al mes)" data-familia-uno="Lo que pones en la casa y el día a día (al mes)">Gastos de la casa (de los dos, al mes)</legend>
-                      <div class="control dos">
-                        <label><span data-familia="Aporte a la casa familiar">Arriendo y gasto común</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="arriendo" autocomplete="off"></span></label>
-                        <label><span data-familia="Cuentas que pagan ustedes" data-familia-uno="Cuentas que pagas tú">Luz, agua, gas, internet</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="cuentas" autocomplete="off"></span></label>
-                        <label><span>Supermercado y comida</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="comida" autocomplete="off"></span></label>
-                        <label><span>Transporte</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="transporte" autocomplete="off"></span></label>
-                        <label><span data-familia="Deudas o créditos">Deudas o créditos de la casa</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="deudas" autocomplete="off"></span></label>
-                        <label><span data-familia="Otros gastos">Otros de la casa</span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="otrosCasa" autocomplete="off"></span></label>
-                      </div>
+                      <p class="eco-ayuda">Lo de un mes normal. Si cambia mucho de un mes a otro, abajo se anota lo que de verdad se gastó.</p>
+                      <div class="eco-gastos" id="eco-gastos"></div>
                     </fieldset>
                     <fieldset class="eco-bloque">
-                      <legend data-uno="Tus gastos personales (celular, salud, estudios, gustos)">Gastos personales de cada uno (celular, salud, estudios, gustos)</legend>
+                      <legend data-uno="Tus gastos personales (celular, salud, gustos)">Gastos personales de cada uno (celular, salud, gustos)</legend>
                       <div class="control dos">
                         <label><span data-persona="0"></span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="personal0" autocomplete="off"></span></label>
                         <label><span data-persona="1"></span><span class="campo-pesos"><input type="text" inputmode="numeric" data-eco="personal1" autocomplete="off"></span></label>
                       </div>
                     </fieldset>
                     <fieldset class="eco-bloque">
+                      <legend data-uno="Mes a mes">Mes a mes</legend>
+                      <p class="eco-ayuda" data-uno="Los bonos, las horas extra y las cuentas de invierno hacen que ningún mes sea igual. Anota lo que de verdad entró y salió, y el plan usa el promedio.">Los bonos, las horas extra y las cuentas de invierno hacen que ningún mes sea igual. Anoten lo que de verdad entró y salió, y el plan usa el promedio.</p>
+                      <div id="eco-meses"></div>
+                    </fieldset>
+                    <fieldset class="eco-bloque">
                       <legend>¿Cómo se reparten los gastos de la casa?</legend>
-                      <div class="segmentos-claros" id="reparto">
-                        <button type="button" data-reparto="mitad">Mitad y mitad</button>
-                        <button type="button" data-reparto="proporcional">Según lo que gana cada uno</button>
+                      <div class="reparto-opciones" id="reparto" role="group" aria-label="Reparto de la casa">
+                        <button type="button" data-reparto="mitad"><b>Mitad y mitad</b><span></span></button>
+                        <button type="button" data-reparto="proporcional"><b>Según lo que gana cada uno</b><span></span></button>
+                        <button type="button" data-reparto="ahorro"><b>Que los dos ahorren el mismo %</b><span></span></button>
                       </div>
                     </fieldset>
                   </form>
@@ -797,7 +795,7 @@
     </div>
   </dialog>
 
-  <script src="js/sync.js?v=13" defer></script>
-  <script src="js/app.js?v=13" defer></script>
+  <script src="js/sync.js?v=14" defer></script>
+  <script src="js/app.js?v=14" defer></script>
 </body>
 </html>
